@@ -65,17 +65,13 @@ export function Header({
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-5">
         {/* Left: Lucian Brand Mark + Project Name + Git Branch + SSE Pill */}
         <div className="flex min-w-0 items-center gap-2.5">
-          <div
-            className="flex h-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--g-border)] bg-[var(--g-pill)] px-2"
+          <img
+            src={nexusLogoUrl}
+            alt=""
             aria-hidden="true"
-          >
-            <img
-              src={nexusLogoUrl}
-              alt=""
-              className="h-5 w-auto select-none"
-              draggable={false}
-            />
-          </div>
+            className="h-7 w-auto shrink-0 select-none"
+            draggable={false}
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="truncate text-[14.5px] font-bold tracking-tight text-[var(--g-ink)]">
