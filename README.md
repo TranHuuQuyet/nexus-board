@@ -1,6 +1,12 @@
 <div align="center">
 
-# Nexus Board
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/TranHuuQuyet/nexus-board/main/docs/assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/TranHuuQuyet/nexus-board/main/docs/assets/banner-light.svg" />
+    <img src="https://raw.githubusercontent.com/TranHuuQuyet/nexus-board/main/docs/assets/banner-light.svg" alt="Nexus Board — Living Architecture Radar for AI Agents" width="560" />
+  </picture>
+</p>
 
 **The local-first Living Architecture Radar & 2-Way Control Plane for AI Coding Agents.**
 
