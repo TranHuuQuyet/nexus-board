@@ -1,0 +1,198 @@
+@import "tailwindcss";
+@import "./styles/lucian-tokens.css";
+
+@layer base {
+  html,
+  body {
+    background-color: var(--g-bg);
+    color: var(--ux-ink);
+    font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+      "Apple SD Gothic Neo", "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    letter-spacing: -0.01em;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  * {
+    border-color: var(--ux-line);
+  }
+}
+
+/* View Transitions circular reveal for Lucian #219 theme toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  animation: nbThemeReveal 0.65s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+@keyframes nbThemeReveal {
+  from {
+    clip-path: circle(0px at var(--nb-reveal-x, 90%) var(--nb-reveal-y, 28px));
+  }
+  to {
+    clip-path: circle(var(--nb-reveal-r, 150vmax) at var(--nb-reveal-x, 90%) var(--nb-reveal-y, 28px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
+
+@layer components {
+  /* Lucian Bento Floating-Panel Shell */
+  .nb-shell {
+    min-height: 100vh;
+    background: var(--g-bg);
+    color: var(--ux-ink);
+    padding: 10px;
+  }
+
+  @media (min-width: 640px) {
+    .nb-shell {
+      padding: 14px;
+    }
+  }
+
+  .nb-shell-inner {
+    margin: 0 auto;
+    max-width: 1280px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .nb-panel {
+    border-radius: var(--g-r);
+    background: var(--g-panel);
+    box-shadow:
+      0 0 0 1px var(--g-line),
+      0 18px 40px -30px var(--ux-shadow-strong);
+  }
+
+  .nb-card {
+    border-radius: 16px;
+    background: var(--ux-surface);
+    box-shadow:
+      0 0 0 1px var(--ux-line),
+      0 8px 20px -16px var(--ux-shadow-strong);
+  }
+
+  .nb-surface-2 {
+    background: var(--ux-surface-2);
+    box-shadow: inset 0 0 0 1px var(--ux-line);
+  }
+
+  .nb-grad-text {
+    background: var(--ux-grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .nb-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .nb-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .nb-btn-primary {
+    background: var(--ux-ink);
+    color: var(--ux-page);
+    border-radius: 10px;
+    font-weight: 650;
+    transition: transform 0.35s var(--ux-spring), opacity 0.2s var(--ux-ease);
+  }
+
+  .nb-btn-primary:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+
+  .nb-btn-primary:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  .nb-btn-ghost {
+    background: var(--g-pill);
+    color: var(--ux-ink-2);
+    box-shadow: inset 0 0 0 1px var(--ux-line);
+    border-radius: 10px;
+    transition: background-color 0.2s var(--ux-ease), color 0.2s var(--ux-ease);
+  }
+
+  .nb-btn-ghost:hover:not(:disabled) {
+    background: var(--g-pill-h);
+    color: var(--ux-ink);
+  }
+
+  .nb-input {
+    background: var(--ux-surface-2);
+    color: var(--ux-ink);
+    border: 1px solid var(--ux-line-2);
+    border-radius: 10px;
+    transition: border-color 0.2s var(--ux-ease), box-shadow 0.2s var(--ux-ease);
+  }
+
+  .nb-input::placeholder {
+    color: var(--ux-ink-3);
+  }
+
+  .nb-input:focus {
+    outline: none;
+    border-color: var(--ux-accent);
+    box-shadow: 0 0 0 3px var(--ux-accent-soft);
+  }
+}
+
+/* Live Architecture Radar node pulsing highlight for active AI work */
+@keyframes nbPulseStroke {
+  0%,
+  100% {
+    stroke-opacity: 1;
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ux-accent) 55%, transparent));
+  }
+  50% {
+    stroke-opacity: 0.45;
+    filter: drop-shadow(0 0 2px color-mix(in srgb, var(--ux-accent) 25%, transparent));
+  }
+}
+
+.nb-radar-svg g.node {
+  cursor: pointer;
+  transition: transform 140ms var(--ux-ease), opacity 140ms var(--ux-ease);
+}
+
+.nb-radar-svg g.node:hover {
+  opacity: 0.92;
+}
+
+.nb-radar-svg g.nbActive rect,
+.nb-radar-svg g.nbActive polygon,
+.nb-radar-svg g.nbActive circle,
+.nb-radar-svg g.nbActive path {
+  animation: nbPulseStroke 1.8s ease-in-out infinite;
+}
+
+.nb-radar-svg g.nbSelected rect,
+.nb-radar-svg g.nbSelected polygon,
+.nb-radar-svg g.nbSelected circle,
+.nb-radar-svg g.nbSelected path {
+  stroke: var(--ux-accent) !important;
+  stroke-width: 3px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-radar-svg g.nbActive rect,
+  .nb-radar-svg g.nbActive polygon,
+  .nb-radar-svg g.nbActive circle,
+  .nb-radar-svg g.nbActive path {
+    animation: none;
+  }
+}
