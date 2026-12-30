@@ -1,0 +1,31 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Dependencies & Build artifacts
+node_modules/
+dist/
+build/
+
+# Environment files
+.env
+.env*.local
+
+# Logs
+*.log
+
+# Nexus Board local runtime files
+.agent-roadmap/state.db*
+.agent-roadmap/server.json
+.agent-roadmap/server.lock
+
+# Local AI agent skills, rules, and internal planning specs
+.agents/
+.cursor/
+.github/copilot-instructions.md
+.specify/
+AGENTS.md
+CLAUDE.md
+srs.md
+
+

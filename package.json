@@ -1,0 +1,45 @@
+{
+  "name": "nexus-board",
+  "version": "0.1.0",
+  "description": "Local-first Living Architecture & 2-Way Control Plane for AI Coding Agents",
+  "type": "module",
+  "bin": {
+    "nexus-board": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "tsc -p web/tsconfig.json --noEmit && vite build --config web/vite.config.ts",
+    "build:cli": "tsup",
+    "build": "npm run build:web && npm run build:cli",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "commander": "^15.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "mermaid": "^13.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "tsup": "^9.0.0",
+    "typescript": "^5.8.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.1.1"
+  }
+}
