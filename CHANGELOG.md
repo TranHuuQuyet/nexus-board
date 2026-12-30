@@ -5,6 +5,19 @@ All notable changes to **Nexus Board** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-30
+
+### Added
+- Official **Nexus Board (`nexB`)** vector brand assets (`docs/assets/logo.svg`, `banner-dark.svg`, `banner-light.svg`) and Retina Light/Dark dashboard screenshots in `README.md`.
+
+### Changed
+- Upgraded `README.md` with live npm/CI badges, comparison table, theme-aware `<picture>` hero banner, and interactive feature tour.
+- Replaced the temporary `N` square badge and browser favicon in the Web Dashboard (`web/`) with the official transparent `nexB` SVG logo seamlessly blended into both Light and Dark headers.
+
+### Fixed
+- Added explicit SVG dimensions and relative paths for GitHub banner rendering.
+- Eliminated flaky `EPIPE` and transient `notifyWebServer` timeout failures under parallel test execution.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added
