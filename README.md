@@ -142,4 +142,5 @@ npm test
 
 ## Credits & License
 
+- Licensed under the [MIT License](LICENSE).
 - Interactive dashboard UI components (`#008`, `#039`, `#072`, `#090`, `#219`, `#255`, `#440`, `#455`) and `--ux-*` dual-theme design tokens are ported from [Lucian UX/UI Prompt](https://lucianlabs.dev/uxui-prompt/) (`MIT License (c) 2026 Seokwoooo`).
