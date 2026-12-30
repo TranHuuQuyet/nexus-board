@@ -37,6 +37,11 @@ function rawLocalRequest(options: {
     if (options.body !== undefined && headers['content-length'] === undefined) {
       headers['content-length'] = Buffer.byteLength(options.body, 'utf8');
     }
+
+    let settled = false;
+    let gotResponse = false;
+    let pendingSocketError: Error | null = null;
+
     const req = httpRequest(
       {
         host: '127.0.0.1',
@@ -47,22 +52,78 @@ function rawLocalRequest(options: {
         agent: false,
       },
       (res) => {
+        gotResponse = true;
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
-          resolve({
-            status: res.statusCode ?? 0,
-            headers: res.headers,
-            text: Buffer.concat(chunks).toString('utf8'),
-          });
+          if (!settled) {
+            settled = true;
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              text: Buffer.concat(chunks).toString('utf8'),
+            });
+          }
+        });
+        res.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
         });
       },
     );
-    req.on('error', reject);
+
+    // When the server rejects an oversized request early (e.g. 413) and closes the socket
+    // while the client is still flushing the body, Node may emit EPIPE/ECONNRESET on `req`
+    // before delivering the buffered HTTP response. Defer rejection until `close` if no response arrives.
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      if (settled) {
+        return;
+      }
+      if (err.code === 'EPIPE' || err.code === 'ECONNRESET') {
+        pendingSocketError = err;
+        return;
+      }
+      settled = true;
+      reject(err);
+    });
+    req.on('close', () => {
+      if (!settled && !gotResponse) {
+        settled = true;
+        reject(pendingSocketError ?? new Error('Connection closed before receiving HTTP response'));
+      }
+    });
+
     if (options.body !== undefined) {
-      req.write(options.body);
+      const bodyBuf = Buffer.from(options.body, 'utf8');
+      const chunkSize = 16 * 1024;
+      if (bodyBuf.length <= chunkSize) {
+        req.end(bodyBuf);
+      } else {
+        // Flush headers and stream large bodies in small chunks so an early server 413
+        // does not race against a single >SO_SNDBUF write and trigger client EPIPE.
+        req.flushHeaders();
+        let offset = 0;
+        const writeNext = (): void => {
+          if (settled || gotResponse || req.destroyed) {
+            return;
+          }
+          if (offset >= bodyBuf.length) {
+            req.end();
+            return;
+          }
+          const slice = bodyBuf.subarray(offset, offset + chunkSize);
+          offset += slice.length;
+          req.write(slice, () => {
+            setImmediate(writeNext);
+          });
+        };
+        setImmediate(writeNext);
+      }
+    } else {
+      req.end();
     }
-    req.end();
   });
 }
 
