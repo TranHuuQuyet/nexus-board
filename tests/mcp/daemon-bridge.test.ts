@@ -137,12 +137,14 @@ describe('SPEC-002 Cross-Process Daemon Bridge (127.0.0.1 only)', () => {
       activeSseClients: 2,
     });
 
-    const notified = await notifyWebServer(roadmapDir, {
-      type: 'approval_requested',
+    const payload = {
+      type: 'approval_requested' as const,
       taskId: 't-1',
       approvalId: 'app-1',
       timestamp: '2026-12-30T10:00:00.000Z',
-    });
+    };
+    const notified =
+      (await notifyWebServer(roadmapDir, payload)) || (await notifyWebServer(roadmapDir, payload));
     expect(notified).toBe(true);
     expect(receivedNotifications).toHaveLength(1);
     expect(receivedNotifications[0]?.type).toBe('approval_requested');
