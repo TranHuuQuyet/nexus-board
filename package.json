@@ -4,6 +4,31 @@
   "description": "Local-first Living Architecture & 2-Way Control Plane for AI Coding Agents",
   "license": "MIT",
   "author": "Tran Huu Quyet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TranHuuQuyet/nexus-board.git"
+  },
+  "homepage": "https://github.com/TranHuuQuyet/nexus-board#readme",
+  "bugs": {
+    "url": "https://github.com/TranHuuQuyet/nexus-board/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "claude-code",
+    "cursor",
+    "antigravity",
+    "mermaid",
+    "architecture",
+    "kanban",
+    "roadmap",
+    "local-first",
+    "developer-tools"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "nexus-board": "dist/cli.js"
@@ -23,7 +48,8 @@
     "build:cli": "tsup",
     "build": "npm run build:web && npm run build:cli",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
