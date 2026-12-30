@@ -1,4 +1,5 @@
 import type { SseConnectionState } from '../api.js';
+import nexusLogoUrl from '../assets/nexus-logo.svg';
 import type {
   ActiveView,
   AgentModel,
@@ -65,14 +66,15 @@ export function Header({
         {/* Left: Lucian Brand Mark + Project Name + Git Branch + SSE Pill */}
         <div className="flex min-w-0 items-center gap-2.5">
           <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-sm font-black tracking-tight"
-            style={{
-              background: 'var(--g-logo-bg)',
-              color: 'var(--g-logo-ink)',
-            }}
+            className="flex h-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--g-border)] bg-[var(--g-pill)] px-2"
             aria-hidden="true"
           >
-            N
+            <img
+              src={nexusLogoUrl}
+              alt=""
+              className="h-5 w-auto select-none"
+              draggable={false}
+            />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
