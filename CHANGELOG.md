@@ -5,6 +5,22 @@ All notable changes to **Nexus Board** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- **Zero-Restart CLI Tool Bridge (`nexus-board call <tool> [json] [--stdin]`):** Allows any AI agent (Antigravity, Cursor, Claude Code) to invoke all 5 Nexus Board tools immediately after `npx nexus-board init` without restarting the IDE or waiting for MCP connection, complete with `256 KB` bounded `--stdin` support for multiline Mermaid diagrams, detached Web Daemon auto-start, and `userUpdates` piggybacking.
+- **Multi-OS CI Matrix:** GitHub Actions CI now runs `typecheck`, `build`, `test`, and `npm pack --dry-run` across **Ubuntu, macOS, and Windows** (Node 22).
+
+### Changed
+- Updated generated IDE skills/rules (`Claude Code`, `Cursor`, `Antigravity` — still `< 35` lines) and Web Dashboard Cold-Start / Wakeup prompts to include the `npx nexus-board call` fallback.
+- `MCP_SERVER_VERSION` and `nexus-board --version` now resolve dynamically from `package.json`.
+- Combined Web UI task mutations + `user_events` writes and `createApprovalWithArchitecture` (`architecture_versions` + `approvals`) into single atomic SQLite transactions.
+
+### Security & Fixes
+- Enforced `lstatSync` + `realpathSync` symlink containment checks across all `init` and `clean` target paths, `.agent-roadmap/*` internals, and backup paths.
+- Switched Git baseline/diff engine to `lstatSync` + `readlinkSync` and added a `5 MiB` cap (`MAX_GIT_HASH_BYTES`) to prevent unbounded memory reads on large dirty/untracked files.
+- Stabilized the HTTP `413` oversized-payload test on Windows (`TCP RST` avoidance).
+
 ## [0.1.1] - 2026-12-30
 
 ### Added
