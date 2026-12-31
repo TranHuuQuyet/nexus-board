@@ -1,5 +1,9 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
 import {
   NexusToolRuntime,
   architectureUpdateToolShape,
@@ -10,8 +14,36 @@ import {
   type McpServerOptions,
 } from './tools.js';
 
+const packageVersionSchema = z.object({
+  name: z.literal('nexus-board'),
+  version: z.string().trim().min(1),
+});
+
+export function resolvePackageVersion(): string {
+  const currentDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(currentDir, '../package.json'),
+    resolve(currentDir, '../../package.json'),
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const parsedJson: unknown = JSON.parse(readFileSync(candidate, 'utf8'));
+      const validated = packageVersionSchema.safeParse(parsedJson);
+      if (validated.success) {
+        return validated.data.version;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return '0.0.0';
+}
+
 export const MCP_SERVER_NAME = 'nexus-board';
-export const MCP_SERVER_VERSION = '0.1.0';
+export const MCP_SERVER_VERSION = resolvePackageVersion();
 
 export const REGISTERED_TOOL_NAMES = [
   'roadmap_get',

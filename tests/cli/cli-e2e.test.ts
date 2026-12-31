@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +16,7 @@ import {
   getDashboardStatus,
   readServerState,
 } from '../../src/mcp/daemon-bridge.js';
+import { MCP_SERVER_VERSION } from '../../src/mcp/server.js';
 
 const BUILT_CLI = resolve(process.cwd(), 'dist', 'cli.js');
 const tempDirs: string[] = [];
@@ -229,5 +230,17 @@ describe('SPEC-005 Built CLI Binary (dist/cli.js) E2E & Detached Daemon', () => 
     } finally {
       await new Promise<void>((resolveClose) => mockServer.close(() => resolveClose()));
     }
+  });
+
+  it('SPEC-007 AC-4: MCP_SERVER_VERSION and dist/cli.js --version dynamically match package.json version', () => {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    expect(MCP_SERVER_VERSION).toBe(pkg.version);
+    const versionOut = execFileSync(process.execPath, [BUILT_CLI, '--version'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    }).trim();
+    expect(versionOut).toBe(pkg.version);
   });
 });

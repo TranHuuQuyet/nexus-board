@@ -354,19 +354,20 @@ export async function handleHttpRequest(
       return;
     }
 
-    // Create task from Web (2-way control: User -> Agent)
+    // Create task from Web (2-way control: User -> Agent) — atomic with user_events
     if (method === 'POST' && pathname === '/api/tasks') {
       const body = await readJsonBody(req);
       const parsed = parseOrThrow(createUserTaskBodySchema, body, 'POST /api/tasks');
-      const task = ctx.storage.repo.createTask({
-        ...parsed,
-        createdBy: 'user',
-      });
-      ctx.storage.repo.recordUserEvent({
-        eventType: 'task_created',
-        taskId: task.id,
-        summary: `User created task "${task.title}" in phase ${task.phaseId}`,
-      });
+      const task = ctx.storage.repo.createTask(
+        {
+          ...parsed,
+          createdBy: 'user',
+        },
+        (created) => ({
+          eventType: 'task_created',
+          summary: `User created task "${created.title}" in phase ${created.phaseId}`,
+        }),
+      );
       ctx.sseHub.broadcast({
         type: 'state_changed',
         taskId: task.id,
@@ -390,11 +391,6 @@ export async function handleHttpRequest(
       if (method === 'PATCH') {
         const body = await readJsonBody(req);
         const parsed = parseOrThrow(patchUserTaskBodySchema, body, 'PATCH /api/tasks/:id');
-        const task = ctx.storage.repo.updateTask({
-          taskId,
-          ...parsed,
-          actor: 'user',
-        });
         const isReorder =
           parsed.sortOrder !== undefined &&
           parsed.title === undefined &&
@@ -402,13 +398,19 @@ export async function handleHttpRequest(
           parsed.status === undefined &&
           parsed.archNodeId === undefined &&
           parsed.note === undefined;
-        ctx.storage.repo.recordUserEvent({
-          eventType: isReorder ? 'task_reordered' : 'task_edited',
-          taskId: task.id,
-          summary: isReorder
-            ? `User reordered task "${task.title}" to position ${task.sortOrder}`
-            : `User updated task "${task.title}" (${task.status})`,
-        });
+        const task = ctx.storage.repo.updateTask(
+          {
+            taskId,
+            ...parsed,
+            actor: 'user',
+          },
+          (updated) => ({
+            eventType: isReorder ? 'task_reordered' : 'task_edited',
+            summary: isReorder
+              ? `User reordered task "${updated.title}" to position ${updated.sortOrder}`
+              : `User updated task "${updated.title}" (${updated.status})`,
+          }),
+        );
         ctx.sseHub.broadcast({
           type: 'state_changed',
           taskId: task.id,
@@ -419,12 +421,10 @@ export async function handleHttpRequest(
       }
 
       if (method === 'DELETE') {
-        const deleted = ctx.storage.repo.deleteTask(taskId);
-        ctx.storage.repo.recordUserEvent({
+        const deleted = ctx.storage.repo.deleteTask(taskId, (removed) => ({
           eventType: 'task_deleted',
-          taskId: deleted.id,
-          summary: `User deleted task "${deleted.title}"`,
-        });
+          summary: `User deleted task "${removed.title}"`,
+        }));
         ctx.sseHub.broadcast({
           type: 'state_changed',
           taskId: deleted.id,

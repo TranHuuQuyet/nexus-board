@@ -306,34 +306,18 @@ export class NexusToolRuntime {
       );
       const storage = await this.ensureReady();
 
-      // Validate task existence BEFORE mutating architecture_versions to prevent orphaned records
-      storage.repo.getTaskDetail(input.taskId);
-
-      let architectureVersionId: number | null = null;
-      let archWarnings: string[] = [];
-
-      if (input.mermaidCode !== undefined) {
-        const archResult = storage.repo.saveArchitecture({
-          title: input.archTitle ?? `Milestone Review: ${input.summary}`,
+      // Atomically validate task, optionally save architecture version, and create approval in one SQLite transaction
+      const { approval: created, architectureWarnings: archWarnings } =
+        storage.repo.createApprovalWithArchitecture({
+          taskId: input.taskId,
+          summary: input.summary,
+          detailOrDiff: input.detailOrDiff ?? null,
           mermaidCode: input.mermaidCode,
-          changeSummary: input.summary,
+          archTitle: input.archTitle,
           agentId: input.agentId,
           agentName: input.agentName,
           agentRole: input.agentRole,
         });
-        architectureVersionId = archResult.version.id;
-        archWarnings = archResult.warnings;
-      }
-
-      const created = storage.repo.createApproval({
-        taskId: input.taskId,
-        summary: input.summary,
-        detailOrDiff: input.detailOrDiff ?? null,
-        architectureVersionId,
-        agentId: input.agentId,
-        agentName: input.agentName,
-        agentRole: input.agentRole,
-      });
 
       await this.fireNotify('approval_requested', {
         taskId: created.taskId,

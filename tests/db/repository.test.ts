@@ -378,4 +378,53 @@ describe('SPEC-001 RoadmapRepository Core Logic & Edge Cases', () => {
     const ids = extractMermaidNodeIds(diagram);
     expect(ids).toEqual(['Client', 'AuthAPI', 'SessionStore', 'Gateway', 'Worker', 'Queue']);
   });
+
+  it('SPEC-007 AC-3: rolls back task mutation if atomic userEvent fails and rolls back architecture_versions if approval creation fails', () => {
+    storage.repo.upsertRoadmap({
+      phases: [{ id: 'p-1', title: 'Phase 1', tasks: [{ id: 't-1', title: 'Existing Task' }] }],
+    });
+
+    // 1. Task creation with invalid empty userEvent summary must roll back the task insert completely
+    expect(() =>
+      storage.repo.createTask(
+        { id: 't-rollback', phaseId: 'p-1', title: 'Should Rollback' },
+        { eventType: 'task_created', summary: '   ' },
+      ),
+    ).toThrow();
+    expect(storage.repo.getFullDashboardState().tasks.some((t) => t.id === 't-rollback')).toBe(
+      false,
+    );
+    expect(storage.repo.consumePendingUserEvents()).toHaveLength(0);
+
+    // 2. Valid atomic task update records both task change and user_event in one commit
+    const updated = storage.repo.updateTask(
+      { taskId: 't-1', title: 'Renamed Atomically', actor: 'user' },
+      (t) => ({ eventType: 'task_edited', summary: `Renamed ${t.title}` }),
+    );
+    expect(updated.title).toBe('Renamed Atomically');
+    const events = storage.repo.consumePendingUserEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0]?.summary).toBe('Renamed Renamed Atomically');
+
+    // 3. createApprovalWithArchitecture with non-existent taskId leaves ZERO orphaned architecture_versions
+    expect(() =>
+      storage.repo.createApprovalWithArchitecture({
+        taskId: 'missing-task-id',
+        summary: 'Orphan Check',
+        mermaidCode: 'flowchart LR\n  A --> B',
+      }),
+    ).toThrow();
+    expect(storage.repo.getFullDashboardState().architectureVersions).toHaveLength(0);
+
+    // 4. createApprovalWithArchitecture with valid taskId commits both atomically
+    const atomicApproval = storage.repo.createApprovalWithArchitecture({
+      taskId: 't-1',
+      summary: 'Approve v2 Design',
+      mermaidCode: 'flowchart LR\n  WebUI --> API',
+    });
+    expect(atomicApproval.architectureVersion?.id).toBeGreaterThan(0);
+    expect(atomicApproval.approval.architectureVersionId).toBe(
+      atomicApproval.architectureVersion?.id,
+    );
+  });
 });

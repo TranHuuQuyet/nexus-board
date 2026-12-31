@@ -59,6 +59,26 @@ export interface RepositoryHooks {
   afterMutation?: () => void;
 }
 
+export interface AtomicUserEventSpec {
+  eventType: z.infer<typeof userEventTypeSchema>;
+  summary: string;
+}
+
+export type AtomicUserEventInput =
+  | AtomicUserEventSpec
+  | ((task: TaskModel) => AtomicUserEventSpec);
+
+export interface CreateApprovalWithArchitectureInput extends CreateApprovalInput {
+  mermaidCode?: string;
+  archTitle?: string;
+}
+
+export interface CreateApprovalWithArchitectureResult {
+  approval: ApprovalModel;
+  architectureVersion: ArchitectureVersionModel | null;
+  architectureWarnings: string[];
+}
+
 const MERMAID_KEYWORDS = new Set([
   'graph',
   'flowchart',
@@ -495,7 +515,7 @@ export class RoadmapRepository {
     return result;
   }
 
-  public updateTask(input: UpdateTaskInput): TaskModel {
+  public updateTask(input: UpdateTaskInput, userEvent?: AtomicUserEventInput): TaskModel {
     this.hooks.beforeOperation?.();
     const parsed = parseOrThrow(updateTaskInputSchema, input, 'updateTask');
     const now = new Date().toISOString();
@@ -605,14 +625,19 @@ export class RoadmapRepository {
       if (!refreshed) {
         throw new StorageIntegrityError(`Task disappeared after update: ${parsed.taskId}`);
       }
-      return mapTaskRow(refreshed);
+      const mapped = mapTaskRow(refreshed);
+      if (userEvent !== undefined) {
+        const spec = typeof userEvent === 'function' ? userEvent(mapped) : userEvent;
+        this.insertUserEventInternal(spec.eventType, mapped.id, spec.summary, now);
+      }
+      return mapped;
     });
 
     this.hooks.afterMutation?.();
     return updatedTask;
   }
 
-  public createTask(input: CreateTaskInput): TaskModel {
+  public createTask(input: CreateTaskInput, userEvent?: AtomicUserEventInput): TaskModel {
     this.hooks.beforeOperation?.();
     const parsed = parseOrThrow(createTaskInputSchema, input, 'createTask');
     const now = new Date().toISOString();
@@ -680,16 +705,22 @@ export class RoadmapRepository {
       if (!inserted) {
         throw new StorageIntegrityError(`Task not found after insert: ${taskId}`);
       }
-      return mapTaskRow(inserted);
+      const mapped = mapTaskRow(inserted);
+      if (userEvent !== undefined) {
+        const spec = typeof userEvent === 'function' ? userEvent(mapped) : userEvent;
+        this.insertUserEventInternal(spec.eventType, mapped.id, spec.summary, now);
+      }
+      return mapped;
     });
 
     this.hooks.afterMutation?.();
     return created;
   }
 
-  public deleteTask(taskId: string): TaskModel {
+  public deleteTask(taskId: string, userEvent?: AtomicUserEventInput): TaskModel {
     this.hooks.beforeOperation?.();
     const validId = parseOrThrow(nonEmptyStringSchema, taskId, 'deleteTask.taskId');
+    const now = new Date().toISOString();
 
     const deleted = runInTransaction(this.db, () => {
       const existingRow = this.db
@@ -704,6 +735,10 @@ export class RoadmapRepository {
         .prepare('UPDATE agents SET current_task_id = NULL WHERE current_task_id = ?')
         .run(validId);
       this.db.prepare('DELETE FROM tasks WHERE id = ?').run(validId);
+      if (userEvent !== undefined) {
+        const spec = typeof userEvent === 'function' ? userEvent(task) : userEvent;
+        this.insertUserEventInternal(spec.eventType, task.id, spec.summary, now);
+      }
       return task;
     });
 
@@ -719,70 +754,162 @@ export class RoadmapRepository {
     return asNumber(row?.cnt, 'user_events.cnt') > 0;
   }
 
+  private insertUserEventInternal(
+    eventType: z.infer<typeof userEventTypeSchema>,
+    taskId: string | null,
+    summary: string,
+    now: string,
+  ): void {
+    const validated = parseOrThrow(
+      recordUserEventInputSchema,
+      { eventType, taskId, summary },
+      'insertUserEventInternal',
+    );
+    this.db
+      .prepare(
+        'INSERT INTO user_events (event_type, task_id, summary, acknowledged, created_at) VALUES (?, ?, ?, 0, ?)',
+      )
+      .run(validated.eventType, validated.taskId ?? null, validated.summary, now);
+  }
+
+  private saveArchitectureInternal(
+    parsed: SaveArchitectureInput,
+    now: string,
+  ): SaveArchitectureResult {
+    const extractedNodeIds = extractMermaidNodeIds(parsed.mermaidCode);
+    const extractedNodeSet = new Set(extractedNodeIds);
+    const warnings: string[] = [];
+
+    if (extractedNodeIds.length > MAX_RECOMMENDED_ARCH_NODES) {
+      warnings.push(
+        `Diagram contains ${extractedNodeIds.length} nodes (recommended maximum is ${MAX_RECOMMENDED_ARCH_NODES} high-level nodes to keep the radar readable).`,
+      );
+    }
+
+    const activeNodeRows = this.db
+      .prepare(
+        "SELECT DISTINCT arch_node_id FROM tasks WHERE status != 'done' AND arch_node_id IS NOT NULL",
+      )
+      .all() as SqlRow[];
+
+    const missingNodeIds = activeNodeRows
+      .map((row) => asString(row.arch_node_id, 'tasks.arch_node_id'))
+      .filter((nodeId) => !extractedNodeSet.has(nodeId));
+
+    if (missingNodeIds.length > 0) {
+      warnings.push(
+        `Active task arch_node_id references missing from new diagram: ${missingNodeIds.join(', ')}. Keep existing node IDs stable so Live Architecture Radar stays linked.`,
+      );
+    }
+
+    const insertResult = this.db
+      .prepare(
+        'INSERT INTO architecture_versions (title, mermaid_code, change_summary, created_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(parsed.title, parsed.mermaidCode, parsed.changeSummary ?? null, now);
+
+    const newId = Number(insertResult.lastInsertRowid);
+    const insertedRow = this.db
+      .prepare('SELECT * FROM architecture_versions WHERE id = ?')
+      .get(newId) as SqlRow | undefined;
+
+    if (!insertedRow) {
+      throw new StorageIntegrityError('Failed to read back inserted architecture version');
+    }
+
+    if (parsed.agentId) {
+      this.upsertAgentHeartbeatInternal(
+        parsed.agentId,
+        parsed.agentName,
+        parsed.agentRole,
+        undefined,
+        now,
+      );
+    }
+
+    return {
+      version: mapArchitectureRow(insertedRow),
+      extractedNodeIds,
+      warnings,
+    };
+  }
+
+  private createApprovalInternal(
+    parsed: CreateApprovalInput,
+    approvalId: string,
+    architectureVersionId: number | null,
+    now: string,
+  ): ApprovalModel {
+    const taskRow = this.db
+      .prepare('SELECT id FROM tasks WHERE id = ?')
+      .get(parsed.taskId) as SqlRow | undefined;
+    if (!taskRow) {
+      throw new EntityNotFoundError('Task', parsed.taskId);
+    }
+
+    if (architectureVersionId !== null) {
+      const archRow = this.db
+        .prepare('SELECT id FROM architecture_versions WHERE id = ?')
+        .get(architectureVersionId) as SqlRow | undefined;
+      if (!archRow) {
+        throw new EntityNotFoundError('ArchitectureVersion', String(architectureVersionId));
+      }
+    }
+
+    this.db
+      .prepare(`
+        INSERT INTO approvals (
+          id, task_id, summary, detail_or_diff, architecture_version_id,
+          status, feedback, annotations, created_at, resolved_at
+        ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, '[]', ?, NULL)
+      `)
+      .run(
+        approvalId,
+        parsed.taskId,
+        parsed.summary,
+        parsed.detailOrDiff ?? null,
+        architectureVersionId,
+        now,
+      );
+
+    this.db
+      .prepare(
+        "UPDATE tasks SET status = 'needs_review', completed_at = NULL, updated_at = ? WHERE id = ?",
+      )
+      .run(now, parsed.taskId);
+
+    const actor = parsed.agentId ?? 'agent';
+    this.db
+      .prepare(
+        "INSERT INTO task_logs (task_id, actor, status, note, created_at) VALUES (?, ?, 'needs_review', ?, ?)",
+      )
+      .run(parsed.taskId, actor, `Approval requested: ${parsed.summary}`, now);
+
+    if (parsed.agentId) {
+      this.upsertAgentHeartbeatInternal(
+        parsed.agentId,
+        parsed.agentName,
+        parsed.agentRole,
+        parsed.taskId,
+        now,
+      );
+    }
+
+    const row = this.db
+      .prepare('SELECT * FROM approvals WHERE id = ?')
+      .get(approvalId) as SqlRow | undefined;
+    if (!row) {
+      throw new StorageIntegrityError(`Approval not found after insert: ${approvalId}`);
+    }
+    return mapApprovalRow(row);
+  }
+
   public saveArchitecture(input: SaveArchitectureInput): SaveArchitectureResult {
     this.hooks.beforeOperation?.();
     const parsed = parseOrThrow(saveArchitectureInputSchema, input, 'saveArchitecture');
     const now = new Date().toISOString();
 
-    const extractedNodeIds = extractMermaidNodeIds(parsed.mermaidCode);
-    const extractedNodeSet = new Set(extractedNodeIds);
-
-    const result = runInTransaction(this.db, () => {
-      const warnings: string[] = [];
-
-      if (extractedNodeIds.length > MAX_RECOMMENDED_ARCH_NODES) {
-        warnings.push(
-          `Diagram contains ${extractedNodeIds.length} nodes (recommended maximum is ${MAX_RECOMMENDED_ARCH_NODES} high-level nodes to keep the radar readable).`,
-        );
-      }
-
-      const activeNodeRows = this.db
-        .prepare(
-          "SELECT DISTINCT arch_node_id FROM tasks WHERE status != 'done' AND arch_node_id IS NOT NULL",
-        )
-        .all() as SqlRow[];
-
-      const missingNodeIds = activeNodeRows
-        .map((row) => asString(row.arch_node_id, 'tasks.arch_node_id'))
-        .filter((nodeId) => !extractedNodeSet.has(nodeId));
-
-      if (missingNodeIds.length > 0) {
-        warnings.push(
-          `Active task arch_node_id references missing from new diagram: ${missingNodeIds.join(', ')}. Keep existing node IDs stable so Live Architecture Radar stays linked.`,
-        );
-      }
-
-      const insertResult = this.db
-        .prepare(
-          'INSERT INTO architecture_versions (title, mermaid_code, change_summary, created_at) VALUES (?, ?, ?, ?)',
-        )
-        .run(parsed.title, parsed.mermaidCode, parsed.changeSummary ?? null, now);
-
-      const newId = Number(insertResult.lastInsertRowid);
-      const insertedRow = this.db
-        .prepare('SELECT * FROM architecture_versions WHERE id = ?')
-        .get(newId) as SqlRow | undefined;
-
-      if (!insertedRow) {
-        throw new StorageIntegrityError('Failed to read back inserted architecture version');
-      }
-
-      if (parsed.agentId) {
-        this.upsertAgentHeartbeatInternal(
-          parsed.agentId,
-          parsed.agentName,
-          parsed.agentRole,
-          undefined,
-          now,
-        );
-      }
-
-      return {
-        version: mapArchitectureRow(insertedRow),
-        extractedNodeIds,
-        warnings,
-      };
-    });
+    const result = runInTransaction(this.db, () => this.saveArchitectureInternal(parsed, now));
 
     this.hooks.afterMutation?.();
     return result;
@@ -794,73 +921,73 @@ export class RoadmapRepository {
     const now = new Date().toISOString();
     const approvalId = parsed.id ?? randomUUID();
 
-    const created = runInTransaction(this.db, () => {
-      const taskRow = this.db
-        .prepare('SELECT id FROM tasks WHERE id = ?')
-        .get(parsed.taskId) as SqlRow | undefined;
-      if (!taskRow) {
-        throw new EntityNotFoundError('Task', parsed.taskId);
-      }
-
-      if (parsed.architectureVersionId !== undefined && parsed.architectureVersionId !== null) {
-        const archRow = this.db
-          .prepare('SELECT id FROM architecture_versions WHERE id = ?')
-          .get(parsed.architectureVersionId) as SqlRow | undefined;
-        if (!archRow) {
-          throw new EntityNotFoundError('ArchitectureVersion', String(parsed.architectureVersionId));
-        }
-      }
-
-      this.db
-        .prepare(`
-          INSERT INTO approvals (
-            id, task_id, summary, detail_or_diff, architecture_version_id,
-            status, feedback, annotations, created_at, resolved_at
-          ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, '[]', ?, NULL)
-        `)
-        .run(
-          approvalId,
-          parsed.taskId,
-          parsed.summary,
-          parsed.detailOrDiff ?? null,
-          parsed.architectureVersionId ?? null,
-          now,
-        );
-
-      this.db
-        .prepare(
-          "UPDATE tasks SET status = 'needs_review', completed_at = NULL, updated_at = ? WHERE id = ?",
-        )
-        .run(now, parsed.taskId);
-
-      const actor = parsed.agentId ?? 'agent';
-      this.db
-        .prepare(
-          "INSERT INTO task_logs (task_id, actor, status, note, created_at) VALUES (?, ?, 'needs_review', ?, ?)",
-        )
-        .run(parsed.taskId, actor, `Approval requested: ${parsed.summary}`, now);
-
-      if (parsed.agentId) {
-        this.upsertAgentHeartbeatInternal(
-          parsed.agentId,
-          parsed.agentName,
-          parsed.agentRole,
-          parsed.taskId,
-          now,
-        );
-      }
-
-      const row = this.db
-        .prepare('SELECT * FROM approvals WHERE id = ?')
-        .get(approvalId) as SqlRow | undefined;
-      if (!row) {
-        throw new StorageIntegrityError(`Approval not found after insert: ${approvalId}`);
-      }
-      return mapApprovalRow(row);
-    });
+    const created = runInTransaction(this.db, () =>
+      this.createApprovalInternal(parsed, approvalId, parsed.architectureVersionId ?? null, now),
+    );
 
     this.hooks.afterMutation?.();
     return created;
+  }
+
+  public createApprovalWithArchitecture(
+    input: CreateApprovalWithArchitectureInput,
+  ): CreateApprovalWithArchitectureResult {
+    this.hooks.beforeOperation?.();
+    const { mermaidCode, archTitle, ...approvalRaw } = input;
+    const parsedApproval = parseOrThrow(
+      createApprovalInputSchema,
+      approvalRaw,
+      'createApprovalWithArchitecture',
+    );
+    const parsedArch =
+      mermaidCode !== undefined
+        ? parseOrThrow(
+            saveArchitectureInputSchema,
+            {
+              title: archTitle ?? `Milestone Review: ${parsedApproval.summary}`,
+              mermaidCode,
+              changeSummary: parsedApproval.summary,
+              agentId: parsedApproval.agentId,
+              agentName: parsedApproval.agentName,
+              agentRole: parsedApproval.agentRole,
+            },
+            'createApprovalWithArchitecture.architecture',
+          )
+        : null;
+
+    const now = new Date().toISOString();
+    const approvalId = parsedApproval.id ?? randomUUID();
+
+    const result = runInTransaction(this.db, () => {
+      // Validate task existence inside the same transaction BEFORE inserting architecture_versions
+      const taskRow = this.db
+        .prepare('SELECT id FROM tasks WHERE id = ?')
+        .get(parsedApproval.taskId) as SqlRow | undefined;
+      if (!taskRow) {
+        throw new EntityNotFoundError('Task', parsedApproval.taskId);
+      }
+
+      let archResult: SaveArchitectureResult | null = null;
+      if (parsedArch !== null) {
+        archResult = this.saveArchitectureInternal(parsedArch, now);
+      }
+
+      const approval = this.createApprovalInternal(
+        parsedApproval,
+        approvalId,
+        archResult ? archResult.version.id : (parsedApproval.architectureVersionId ?? null),
+        now,
+      );
+
+      return {
+        approval,
+        architectureVersion: archResult ? archResult.version : null,
+        architectureWarnings: archResult ? archResult.warnings : [],
+      };
+    });
+
+    this.hooks.afterMutation?.();
+    return result;
   }
 
   public resolveApproval(input: ResolveApprovalInput): ApprovalModel {
