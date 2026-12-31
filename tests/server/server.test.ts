@@ -28,6 +28,7 @@ function rawLocalRequest(options: {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  flushHeadersOnly?: boolean;
 }): Promise<HttpResp> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string | number> = {
@@ -95,7 +96,11 @@ function rawLocalRequest(options: {
       }
     });
 
-    if (options.body !== undefined) {
+    if (options.flushHeadersOnly) {
+      // Send only headers (e.g. oversized Content-Length) so the server can reply 413
+      // and destroy the socket without racing against in-flight body bytes (Windows RST/ECONNRESET).
+      req.flushHeaders();
+    } else if (options.body !== undefined) {
       const bodyBuf = Buffer.from(options.body, 'utf8');
       const chunkSize = 16 * 1024;
       if (bodyBuf.length <= chunkSize) {
@@ -495,14 +500,16 @@ describe('SPEC-003 Local HTTP/SSE Server, 2-Way REST API, Security & Auto-Shutdo
     });
     expect(evilOrigin.status).toBe(403);
 
-    // Oversized JSON body > 256KB -> 413
-    const hugeBody = JSON.stringify({ pad: 'A'.repeat(MAX_JSON_BODY_BYTES + 1024) });
+    // Oversized JSON body > 256KB -> 413 (headers-only avoids Windows TCP RST on early req.destroy())
     const tooLarge = await rawLocalRequest({
       port: server.port,
       path: '/api/settings',
       method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: hugeBody,
+      headers: {
+        'content-type': 'application/json',
+        'content-length': String(MAX_JSON_BODY_BYTES + 1024),
+      },
+      flushHeadersOnly: true,
     });
     expect(tooLarge.status).toBe(413);
 
