@@ -1,9 +1,11 @@
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   rmdirSync,
   unlinkSync,
@@ -97,7 +99,62 @@ function resolveSafeRepoPath(repoDir: string, relPath: string): string | null {
   if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     return null;
   }
+
+  let realRepoDir: string;
+  try {
+    realRepoDir = realpathSync(absRepo);
+  } catch {
+    return null;
+  }
+
+  // Walk every existing segment from repoDir -> absTarget and reject any symlink
+  // or canonical realpath that resolves outside realRepoDir.
+  let cursor = absRepo;
+  for (const segment of rel.split(/[\\/]+/)) {
+    if (!segment || segment === '.') {
+      continue;
+    }
+    cursor = join(cursor, segment);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(cursor);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        break;
+      }
+      return null;
+    }
+    if (stat.isSymbolicLink()) {
+      return null;
+    }
+    try {
+      const realCursor = realpathSync(cursor);
+      const realRel = relative(realRepoDir, realCursor);
+      if (
+        realRel === '' ||
+        realRel === '..' ||
+        realRel.startsWith(`..${sep}`) ||
+        isAbsolute(realRel)
+      ) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+
   return absTarget;
+}
+
+function assertSafeRepoPath(repoDir: string, relPath: string): string {
+  const safePath = resolveSafeRepoPath(repoDir, relPath);
+  if (!safePath) {
+    throw new CliConfigError(
+      `Refusing to access symlinked or unsafe path "${relPath}" outside repository root.`,
+    );
+  }
+  return safePath;
 }
 
 export function parseAgentsFlag(raw?: string): IdeAdapterId[] {
@@ -444,7 +501,33 @@ export function runInit(options: InitOptions): InitResult {
   const plan = buildAdapterPlan(options.agents);
   const actions: PlannedAction[] = [];
 
-  // Preflight: validate all existing target JSON files BEFORE touching the filesystem
+  // Preflight 1: verify no target path, .agent-roadmap child, backup path, or ancestor directory is a symlink / escapes repoDir
+  assertSafeRepoPath(repoDir, '.agent-roadmap');
+  for (const internalRel of [
+    join('.agent-roadmap', INIT_MANIFEST_FILENAME),
+    join('.agent-roadmap', 'state.db'),
+    join('.agent-roadmap', 'state.db-wal'),
+    join('.agent-roadmap', 'state.db-shm'),
+    join('.agent-roadmap', 'snapshot.json'),
+    join('.agent-roadmap', 'ROADMAP.md'),
+    join('.agent-roadmap', 'ARCHITECTURE.md'),
+    join('.agent-roadmap', BACKUPS_DIRNAME),
+  ]) {
+    assertSafeRepoPath(repoDir, internalRel);
+  }
+  const gitignorePath = assertSafeRepoPath(repoDir, '.gitignore');
+  for (const target of plan.jsonTargets) {
+    assertSafeRepoPath(repoDir, target.relPath);
+    assertSafeRepoPath(
+      repoDir,
+      join('.agent-roadmap', BACKUPS_DIRNAME, backupFileNameForRelPath(target.relPath)),
+    );
+  }
+  for (const skill of plan.skillFiles) {
+    assertSafeRepoPath(repoDir, skill.relPath);
+  }
+
+  // Preflight 2: validate all existing target JSON files BEFORE touching the filesystem
   const parsedExistingJson = new Map<string, JsonObject>();
   for (const target of plan.jsonTargets) {
     const absPath = join(repoDir, target.relPath);
@@ -465,7 +548,6 @@ export function runInit(options: InitOptions): InitResult {
     detail: 'Initialize SQLite WAL database, snapshot.json, ROADMAP.md, and ARCHITECTURE.md',
   });
 
-  const gitignorePath = join(repoDir, '.gitignore');
   actions.push({
     action: 'append_gitignore',
     targetPath: '.gitignore',
@@ -689,12 +771,26 @@ function cleanJsonConfigFile(
 
 export async function runClean(repoDirInput: string): Promise<CleanResult> {
   const repoDir = resolve(repoDirInput);
-  const roadmapDir = join(repoDir, '.agent-roadmap');
   const removedPaths: string[] = [];
   const restoredPaths: string[] = [];
 
-  const stoppedDaemon = existsSync(roadmapDir) ? await stopWebDaemon(roadmapDir) : false;
-  const manifest = readExistingManifest(roadmapDir);
+  const safeRoadmapDir = resolveSafeRepoPath(repoDir, '.agent-roadmap');
+  const canTouchDaemonFiles =
+    safeRoadmapDir !== null &&
+    resolveSafeRepoPath(repoDir, join('.agent-roadmap', 'server.json')) !== null &&
+    resolveSafeRepoPath(repoDir, join('.agent-roadmap', 'server.lock')) !== null;
+  const stoppedDaemon =
+    canTouchDaemonFiles && existsSync(safeRoadmapDir)
+      ? await stopWebDaemon(safeRoadmapDir)
+      : false;
+  const safeManifestPath =
+    safeRoadmapDir !== null
+      ? resolveSafeRepoPath(repoDir, join('.agent-roadmap', INIT_MANIFEST_FILENAME))
+      : null;
+  const manifest =
+    safeRoadmapDir !== null && safeManifestPath !== null
+      ? readExistingManifest(safeRoadmapDir)
+      : null;
 
   const createdFilesSet = new Set<string>(manifest?.createdFiles ?? []);
   const handledJsonPaths = new Set<string>();
@@ -745,10 +841,10 @@ export async function runClean(repoDirInput: string): Promise<CleanResult> {
       }
     }
 
-    // 3. Clean .gitignore managed block
+    // 3. Clean .gitignore managed block (skip if .gitignore is a symlink / escapes repo)
     if (manifest.gitignoreModified) {
-      const gitignorePath = join(repoDir, '.gitignore');
-      if (existsSync(gitignorePath)) {
+      const gitignorePath = resolveSafeRepoPath(repoDir, '.gitignore');
+      if (gitignorePath && existsSync(gitignorePath)) {
         const current = readFileSync(gitignorePath, 'utf8');
         const stripped = stripGitignoreBlock(current);
         if (stripped.changed) {
@@ -784,9 +880,9 @@ export async function runClean(repoDirInput: string): Promise<CleanResult> {
     }
   }
 
-  // 5. Remove .agent-roadmap directory completely
-  if (existsSync(roadmapDir)) {
-    rmSync(roadmapDir, { recursive: true, force: true });
+  // 5. Remove .agent-roadmap directory completely (refuse if symlinked outside repo)
+  if (safeRoadmapDir && existsSync(safeRoadmapDir)) {
+    rmSync(safeRoadmapDir, { recursive: true, force: true });
     removedPaths.push('.agent-roadmap/');
   }
 

@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  MAX_GIT_HASH_BYTES,
   captureGitBaseline,
   computeGitDiffSummary,
   getCurrentGitBranch,
@@ -183,4 +184,35 @@ describe('SPEC-002 Safe Git Baseline & Scoped Diff Engine', () => {
     // Untouched user dirty file swept into commit must remain isolated!
     expect(subSummary).not.toContain('packages/app/src/a.ts');
   }, 15000);
+
+  it('SPEC-007 AC-2: fingerprints oversized (>5 MiB) files and symlinks safely via lstatSync without unbounded readFileSync', () => {
+    initTempGitRepo(tempDir);
+    writeFileSync(join(tempDir, 'base.txt'), 'init\n', 'utf8');
+    git(tempDir, ['add', '.']);
+    git(tempDir, ['commit', '-m', 'init']);
+
+    // Pre-existing oversized untracked file (> 5 MiB) and dangling symlink
+    const hugePath = join(tempDir, 'preexisting-large.bin');
+    writeFileSync(hugePath, Buffer.alloc(MAX_GIT_HASH_BYTES + 1024, 0x41));
+    symlinkSync(join(tempDir, 'missing-symlink-target'), join(tempDir, 'dangling-link'), 'file');
+
+    const baseline = captureGitBaseline(tempDir);
+    expect(baseline).not.toBeNull();
+    expect(baseline?.dirtyFileHashes['preexisting-large.bin']).toMatch(/^LARGE:\d+:\d+$/);
+    expect(baseline?.dirtyFileHashes['dangling-link']).toMatch(/^SYMLINK:/);
+
+    // Agent adds a new oversized file and a new symlink during the task
+    writeFileSync(
+      join(tempDir, 'agent-large.bin'),
+      Buffer.alloc(MAX_GIT_HASH_BYTES + 2048, 0x42),
+    );
+    symlinkSync('base.txt', join(tempDir, 'agent-link'), 'file');
+
+    const summary = computeGitDiffSummary(tempDir, serializeGitBaseline(baseline));
+    expect(summary).not.toBeNull();
+    expect(summary).not.toContain('preexisting-large.bin');
+    expect(summary).not.toContain('dangling-link');
+    expect(summary).toContain('agent-large.bin (binary)');
+    expect(summary).toContain('agent-link (+1/-0)');
+  });
 });

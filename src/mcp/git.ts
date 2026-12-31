@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 
 const GIT_TIMEOUT_MS = 3000;
 const MAX_SUMMARY_FILES = 10;
+export const MAX_GIT_HASH_BYTES = 5 * 1024 * 1024; // 5 MiB cap for readFileSync
 const GIT_EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const COMMIT_SHA_REGEX = /^[0-9a-f]{40,64}$/i;
 
@@ -123,13 +124,22 @@ function parsePorcelainZ(raw: string): PorcelainEntry[] {
 
 function hashWorkingFile(gitRoot: string, relativePath: string): string {
   const fullPath = join(gitRoot, relativePath);
-  if (!existsSync(fullPath)) {
-    return 'DELETED';
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(fullPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? 'DELETED' : 'UNREADABLE';
   }
   try {
-    const stat = statSync(fullPath);
+    if (stat.isSymbolicLink()) {
+      return `SYMLINK:${readlinkSync(fullPath, 'utf8')}`;
+    }
     if (!stat.isFile()) {
       return `NONFILE:${stat.mode}`;
+    }
+    if (stat.size > MAX_GIT_HASH_BYTES) {
+      return `LARGE:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
     }
     const buf = readFileSync(fullPath);
     return createHash('sha256').update(buf).digest('hex');
@@ -140,13 +150,21 @@ function hashWorkingFile(gitRoot: string, relativePath: string): string {
 
 function countFileLines(gitRoot: string, relativePath: string): { lines: number; binary: boolean } {
   const fullPath = join(gitRoot, relativePath);
-  if (!existsSync(fullPath)) {
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(fullPath);
+  } catch {
     return { lines: 0, binary: false };
   }
   try {
-    const stat = statSync(fullPath);
+    if (stat.isSymbolicLink()) {
+      return { lines: 1, binary: false };
+    }
     if (!stat.isFile()) {
       return { lines: 0, binary: false };
+    }
+    if (stat.size > MAX_GIT_HASH_BYTES) {
+      return { lines: 0, binary: true };
     }
     const buf = readFileSync(fullPath);
     const probeLen = Math.min(buf.length, 8192);

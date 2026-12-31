@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -342,5 +343,79 @@ describe('SPEC-005 IDE Capability Adapters, Manifest, Clean & Hook-Stop', () => 
     expect(readFileSync(outsideFile, 'utf8')).toBe('do-not-delete');
     expect(existsSync(outsideDir)).toBe(true);
     expect(existsSync(join(repo, '.agent-roadmap'))).toBe(false);
+  });
+
+  it('SPEC-007 AC-1: runInit rejects symlinked config files, symlinked parent dirs, and broken symlinks; runClean refuses symlink escape', async () => {
+    const parent = createTempRepo();
+    const outsideFile = join(parent, 'outside.json');
+    const outsideDir = join(parent, 'outside-dir');
+    writeFileSync(outsideFile, '{"keep":"external"}\n', 'utf8');
+    mkdirSync(outsideDir, { recursive: true });
+
+    // 1. Symlinked .mcp.json pointing outside repo -> runInit must reject without touching external file
+    const repoFileLink = join(parent, 'repo-file-link');
+    mkdirSync(repoFileLink, { recursive: true });
+    symlinkSync(outsideFile, join(repoFileLink, '.mcp.json'), 'file');
+    expect(() => runInit({ repoDir: repoFileLink, agents: ['claude'] })).toThrow(CliConfigError);
+    expect(readFileSync(outsideFile, 'utf8')).toBe('{"keep":"external"}\n');
+
+    // 2. Symlinked ancestor directory (.claude -> outsideDir) -> runInit must reject
+    const repoDirLink = join(parent, 'repo-dir-link');
+    mkdirSync(repoDirLink, { recursive: true });
+    symlinkSync(outsideDir, join(repoDirLink, '.claude'), 'dir');
+    expect(() => runInit({ repoDir: repoDirLink, agents: ['claude'] })).toThrow(CliConfigError);
+
+    // 3. Broken (dangling) symlink at .gitignore -> runInit must reject via lstatSync
+    const repoBrokenLink = join(parent, 'repo-broken-link');
+    mkdirSync(repoBrokenLink, { recursive: true });
+    symlinkSync(join(parent, 'does-not-exist-target'), join(repoBrokenLink, '.gitignore'), 'file');
+    expect(() => runInit({ repoDir: repoBrokenLink, agents: ['claude'] })).toThrow(CliConfigError);
+
+    // 4. runClean refuses to modify/delete a symlinked .gitignore pointing outside repo
+    const repoCleanLink = join(parent, 'repo-clean-link');
+    mkdirSync(repoCleanLink, { recursive: true });
+    runInit({ repoDir: repoCleanLink, agents: ['claude'] });
+    const outsideGitignore = join(parent, 'outside-gitignore');
+    writeFileSync(
+      outsideGitignore,
+      '# >>> nexus-board (managed) >>>\n.agent-roadmap/state.db*\n# <<< nexus-board (managed) <<<\n',
+      'utf8',
+    );
+    rmSync(join(repoCleanLink, '.gitignore'), { force: true });
+    symlinkSync(outsideGitignore, join(repoCleanLink, '.gitignore'), 'file');
+
+    await runClean(repoCleanLink);
+    expect(readFileSync(outsideGitignore, 'utf8')).toContain('nexus-board');
+
+    // 5. Symlinked .agent-roadmap/backups or dangling backup file -> runInit must reject before copyFileSync
+    const repoBackupLink = join(parent, 'repo-backup-link');
+    mkdirSync(join(repoBackupLink, '.agent-roadmap', 'backups'), { recursive: true });
+    writeFileSync(join(repoBackupLink, '.mcp.json'), '{"mcpServers":{}}\n', 'utf8');
+    const externalBackupTarget = join(parent, 'dangling-backup-target.json');
+    symlinkSync(
+      externalBackupTarget,
+      join(repoBackupLink, '.agent-roadmap', 'backups', '.mcp.json.bak'),
+      'file',
+    );
+    expect(() => runInit({ repoDir: repoBackupLink, agents: ['claude'] })).toThrow(CliConfigError);
+    expect(existsSync(externalBackupTarget)).toBe(false);
+
+    // 6. Symlinked .agent-roadmap/init-manifest.json -> runInit must reject
+    const repoManifestLink = join(parent, 'repo-manifest-link');
+    mkdirSync(join(repoManifestLink, '.agent-roadmap'), { recursive: true });
+    symlinkSync(outsideFile, join(repoManifestLink, '.agent-roadmap', INIT_MANIFEST_FILENAME), 'file');
+    expect(() => runInit({ repoDir: repoManifestLink, agents: ['claude'] })).toThrow(CliConfigError);
+
+    // 7. Symlinked .agent-roadmap directory -> runClean must refuse to touch or delete external dir
+    const repoRoadmapLink = join(parent, 'repo-roadmap-link');
+    mkdirSync(repoRoadmapLink, { recursive: true });
+    const outsideRoadmapDir = join(parent, 'outside-roadmap-dir');
+    mkdirSync(outsideRoadmapDir, { recursive: true });
+    writeFileSync(join(outsideRoadmapDir, 'keep.txt'), 'precious', 'utf8');
+    symlinkSync(outsideRoadmapDir, join(repoRoadmapLink, '.agent-roadmap'), 'dir');
+
+    await runClean(repoRoadmapLink);
+    expect(existsSync(join(outsideRoadmapDir, 'keep.txt'))).toBe(true);
+    expect(readFileSync(join(outsideRoadmapDir, 'keep.txt'), 'utf8')).toBe('precious');
   });
 });
