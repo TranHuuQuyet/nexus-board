@@ -193,6 +193,7 @@ Pending User Updates (from Web UI):
 | `nexus-board start [--port <port>] [--ide] [--no-open] [--dir <path>]` | Start or reuse the `127.0.0.1` Web Dashboard (`--ide` prints Split-View instructions). |
 | `nexus-board clean [--dir <path>]` | Stop local daemon, surgically restore IDE configs, and remove `.agent-roadmap/`. |
 | `nexus-board mcp [--dir <path>]` | Run the Lazy-Handshake `stdio` MCP server (invoked automatically by your IDE). |
+| `nexus-board call <tool> [json] [--stdin] [--dir <path>]` | Invoke any of the 5 MCP tools directly via CLI (zero-restart fallback when MCP is not loaded). |
 | `nexus-board serve [--port <port>] [--idle-minutes <min>] [--dir <path>]` | Run the local HTTP/SSE Web Server in the foreground. |
 | `nexus-board hook-stop [--dir <path>] [--agent-id <id>]` | Non-blocking Claude Code `Stop` hook to mark the active agent `idle` immediately. |
 
