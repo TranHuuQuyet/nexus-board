@@ -11,6 +11,7 @@ import {
   ensureWebDaemonStarted,
   stopWebDaemon,
 } from '../../src/cli/daemon.js';
+import { openStorage } from '../../src/db/index.js';
 import {
   SERVER_STATE_FILENAME,
   getDashboardStatus,
@@ -79,6 +80,7 @@ describe('SPEC-005 Built CLI Binary (dist/cli.js) E2E & Detached Daemon', () => 
     expect(help).toContain('start');
     expect(help).toContain('clean');
     expect(help).toContain('mcp');
+    expect(help).toContain('call');
     expect(help).toContain('serve');
     expect(help).toContain('hook-stop');
   });
@@ -242,5 +244,119 @@ describe('SPEC-005 Built CLI Binary (dist/cli.js) E2E & Detached Daemon', () => 
       encoding: 'utf8',
     }).trim();
     expect(versionOut).toBe(pkg.version);
+  });
+
+  it('SPEC-008 AC-1 & AC-4: dist/cli.js call invokes tools via inline JSON & --stdin, auto-starts daemon, and rejects invalid inputs', async () => {
+    const repo = createIsolatedRepo();
+    const roadmapDir = join(repo, '.agent-roadmap');
+
+    try {
+      // 1. architecture_update via --stdin with multiline Mermaid diagram
+      const archPayload = JSON.stringify({
+        title: 'CLI Bridge Architecture',
+        mermaidCode: 'flowchart LR\n  WebUI["Dashboard"] --> API["Local Server"]\n  API --> DB[("SQLite")]',
+      });
+      const archOut = execFileSync(
+        process.execPath,
+        [BUILT_CLI, 'call', 'architecture_update', '--stdin', '--dir', repo],
+        { cwd: process.cwd(), input: archPayload, encoding: 'utf8' },
+      );
+      expect(archOut).toContain('CLI Bridge Architecture');
+      expect(archOut).toContain('WebUI, API, DB');
+
+      // 2. roadmap_upsert via inline JSON
+      const upsertOut = execFileSync(
+        process.execPath,
+        [
+          BUILT_CLI,
+          'call',
+          'roadmap_upsert',
+          JSON.stringify({
+            projectName: 'CLI Bridge Demo',
+            phases: [
+              {
+                id: 'p-1',
+                title: 'Phase 1',
+                tasks: [{ id: 't-1', title: 'Setup API', archNodeId: 'API' }],
+              },
+            ],
+          }),
+          '--dir',
+          repo,
+        ],
+        { cwd: process.cwd(), encoding: 'utf8' },
+      );
+      expect(upsertOut).toContain('1 phase(s), 1 task(s)');
+
+      // 3. Queue a user event and verify roadmap_get with default {} returns it + Dashboard URL
+      const storage = openStorage(roadmapDir);
+      try {
+        storage.repo.recordUserEvent({
+          eventType: 'task_edited',
+          taskId: 't-1',
+          summary: 'User reprioritized Setup API',
+        });
+      } finally {
+        storage.close();
+      }
+      const getOut = execFileSync(
+        process.execPath,
+        [BUILT_CLI, 'call', 'roadmap_get', '--dir', repo],
+        { cwd: process.cwd(), encoding: 'utf8' },
+      );
+      expect(getOut).toContain('# CLI Bridge Demo');
+      expect(getOut).toContain('Dashboard: http://127.0.0.1:');
+      expect(getOut).toContain('User reprioritized Setup API');
+
+      // 4. Tool-level error (result.isError === true) -> non-zero exit with stderr message
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [
+            BUILT_CLI,
+            'call',
+            'task_update',
+            JSON.stringify({ taskId: 'missing-task-id', status: 'done' }),
+            '--dir',
+            repo,
+          ],
+          { cwd: process.cwd(), stdio: 'pipe' },
+        ),
+      ).toThrow();
+
+      // 5. Oversized --stdin (> 256 KB) -> rejects cleanly with non-zero exit without hanging
+      const oversizedPayload = JSON.stringify({ pad: 'A'.repeat(260 * 1024) });
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [BUILT_CLI, 'call', 'architecture_update', '--stdin', '--dir', repo],
+          { cwd: process.cwd(), input: oversizedPayload, stdio: 'pipe', timeout: 10000 },
+        ),
+      ).toThrow();
+
+      // 6. Unknown tool -> non-zero exit
+      expect(() =>
+        execFileSync(process.execPath, [BUILT_CLI, 'call', 'not_a_tool', '--dir', repo], {
+          cwd: process.cwd(),
+          stdio: 'pipe',
+        }),
+      ).toThrow();
+
+      // 7. Malformed JSON & non-object JSON -> non-zero exit
+      expect(() =>
+        execFileSync(process.execPath, [BUILT_CLI, 'call', 'roadmap_get', '{bad', '--dir', repo], {
+          cwd: process.cwd(),
+          stdio: 'pipe',
+        }),
+      ).toThrow();
+      expect(() =>
+        execFileSync(process.execPath, [BUILT_CLI, 'call', 'roadmap_get', '[1,2]', '--dir', repo], {
+          cwd: process.cwd(),
+          stdio: 'pipe',
+        }),
+      ).toThrow();
+    } finally {
+      await stopWebDaemon(roadmapDir);
+    }
   });
 });

@@ -418,4 +418,22 @@ describe('SPEC-005 IDE Capability Adapters, Manifest, Clean & Hook-Stop', () => 
     expect(existsSync(join(outsideRoadmapDir, 'keep.txt'))).toBe(true);
     expect(readFileSync(join(outsideRoadmapDir, 'keep.txt'), 'utf8')).toBe('precious');
   });
+
+  it('SPEC-008 AC-2: all 3 generated IDE skills/rules document CLI fallback and remain strictly < 35 lines', () => {
+    const repo = createTempRepo();
+    runInit({ repoDir: repo, agents: ['claude', 'cursor', 'antigravity'] });
+
+    const files = [
+      join(repo, '.claude', 'skills', 'nexus-board', 'SKILL.md'),
+      join(repo, '.cursor', 'rules', 'nexus-board.mdc'),
+      join(repo, '.agents', 'skills', 'nexus-board', 'SKILL.md'),
+    ];
+
+    for (const filePath of files) {
+      const content = readFileSync(filePath, 'utf8');
+      expect(content.split('\n').length).toBeLessThan(35);
+      expect(content).toContain('npx nexus-board call');
+      expect(content).toContain('--stdin');
+    }
+  });
 });

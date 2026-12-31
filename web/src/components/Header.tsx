@@ -12,7 +12,7 @@ import { LucianSlidingTabs, type LucianSlidingTabOption } from './lucian/LucianS
 import { LucianThemeToggle } from './lucian/LucianThemeToggle.js';
 
 export const WAKEUP_PROMPT =
-  'Check the latest updates on Nexus Board (call roadmap_get) and continue.';
+  'Check the latest updates on Nexus Board (call `roadmap_get`, or run `npx nexus-board call roadmap_get` if MCP is not loaded) and continue.';
 
 interface HeaderProps {
   projectName: string;

@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { openStorage, runInTransaction } from '../db/index.js';
 import { notifyWebServer } from '../mcp/daemon-bridge.js';
 import { getCurrentGitBranch } from '../mcp/git.js';
-import { createNexusMcpServer } from '../mcp/server.js';
+import { REGISTERED_TOOL_NAMES, createNexusMcpServer } from '../mcp/server.js';
+import { NexusToolRuntime, type McpToolTextResult } from '../mcp/tools.js';
 import { startWebServer } from '../server/index.js';
 import { CliConfigError, parseAgentsFlag, runClean, runInit } from './adapters.js';
 import {
@@ -16,6 +17,18 @@ import {
 const STRICT_DIGITS_REGEX = /^\d+$/;
 const portSchema = z.coerce.number().int().min(1).max(65535);
 const idleMinutesSchema = z.coerce.number().int().min(1).max(1440);
+
+export const MAX_CALL_STDIN_BYTES = 256 * 1024; // 256 KB
+export const nexusToolNameSchema = z.enum(REGISTERED_TOOL_NAMES);
+export type NexusToolName = z.infer<typeof nexusToolNameSchema>;
+
+export interface ExecuteCallOptions {
+  tool: string;
+  jsonArg?: string;
+  stdin?: boolean;
+  dir?: string;
+  cliEntryPath?: string;
+}
 
 export interface CliIo {
   stdout: (line: string) => void;
@@ -90,7 +103,9 @@ export function executeInitCommand(
   for (const act of result.actions) {
     io.stdout(`  ✓ ${act.targetPath} — ${act.detail}`);
   }
-  io.stdout('Next: run `npx nexus-board start --ide` for Split-View or let your AI call an MCP tool.');
+  io.stdout(
+    'Next: run `npx nexus-board start --ide` for Split-View. AI agents can immediately use `npx nexus-board call <tool>` (zero restart) or reload IDE for native MCP.',
+  );
 }
 
 export async function executeStartCommand(
@@ -188,6 +203,161 @@ export async function executeMcpCommand(options: {
 
   // Never log to stdout — stdio MCP transport owns stdout exclusively
   await server.startStdio();
+}
+
+export function parseCallJsonPayload(raw?: string): Record<string, unknown> {
+  if (raw === undefined || raw.trim().length === 0) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CliConfigError(`Invalid JSON payload for \`nexus-board call\`: ${detail}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new CliConfigError('JSON payload for `nexus-board call` must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function readBoundedStdin(maxBytes: number = MAX_CALL_STDIN_BYTES): Promise<string> {
+  if (process.stdin.readableEnded) {
+    return '';
+  }
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = (): void => {
+      process.stdin.off('data', onData);
+      process.stdin.off('end', onEnd);
+      process.stdin.off('close', onClose);
+      process.stdin.off('error', onError);
+    };
+
+    const fail = (err: Error): void => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        process.stdin.pause();
+        if (typeof process.stdin.unref === 'function') {
+          process.stdin.unref();
+        }
+        rejectPromise(err);
+      }
+    };
+
+    const onData = (chunk: Buffer | string): void => {
+      if (settled) {
+        return;
+      }
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        fail(
+          new CliConfigError(
+            `Stdin payload exceeds ${maxBytes} bytes limit for \`nexus-board call\`.`,
+          ),
+        );
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = (): void => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolvePromise(Buffer.concat(chunks).toString('utf8'));
+      }
+    };
+
+    const onClose = (): void => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolvePromise(Buffer.concat(chunks).toString('utf8'));
+      }
+    };
+
+    const onError = (err: Error): void => {
+      fail(err);
+    };
+
+    process.stdin.on('data', onData);
+    process.stdin.on('end', onEnd);
+    process.stdin.on('close', onClose);
+    process.stdin.on('error', onError);
+    process.stdin.resume();
+  });
+}
+
+async function dispatchRuntimeTool(
+  runtime: NexusToolRuntime,
+  toolName: NexusToolName,
+  payload: Record<string, unknown>,
+): Promise<McpToolTextResult> {
+  switch (toolName) {
+    case 'roadmap_get':
+      return runtime.handleRoadmapGet(payload);
+    case 'roadmap_upsert':
+      return runtime.handleRoadmapUpsert(payload);
+    case 'task_update':
+      return runtime.handleTaskUpdate(payload);
+    case 'request_milestone_approval':
+      return runtime.handleRequestMilestoneApproval(payload);
+    case 'architecture_update':
+      return runtime.handleArchitectureUpdate(payload);
+  }
+}
+
+export async function executeCallCommand(
+  options: ExecuteCallOptions,
+  io: CliIo = DEFAULT_IO,
+): Promise<boolean> {
+  const parsedTool = nexusToolNameSchema.safeParse(options.tool);
+  if (!parsedTool.success) {
+    throw new CliConfigError(
+      `Unknown tool "${options.tool}". Allowed tools: ${REGISTERED_TOOL_NAMES.join(', ')}`,
+    );
+  }
+
+  if (options.stdin === true && options.jsonArg !== undefined) {
+    throw new CliConfigError('Pass either inline [json] or --stdin to `nexus-board call`, not both.');
+  }
+
+  const rawJson = options.stdin === true ? await readBoundedStdin() : options.jsonArg;
+  const payload = parseCallJsonPayload(rawJson);
+  const repoDir = resolve(options.dir ?? process.cwd());
+
+  const runtime = new NexusToolRuntime({
+    repoDir,
+    ensureWebServerStarted: async (roadmapDir) => {
+      await ensureWebDaemonStarted({
+        repoDir,
+        roadmapDir,
+        cliEntryPath: options.cliEntryPath,
+      });
+    },
+  });
+
+  try {
+    const result = await dispatchRuntimeTool(runtime, parsedTool.data, payload);
+    const outputText = result.content.map((item) => item.text).join('\n');
+    if (result.isError) {
+      io.stderr(outputText);
+      process.exitCode = 1;
+      return false;
+    }
+    io.stdout(outputText);
+    return true;
+  } finally {
+    runtime.close();
+  }
 }
 
 export async function executeServeCommand(options: {

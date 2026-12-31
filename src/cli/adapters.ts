@@ -209,6 +209,9 @@ export function buildClaudeSkillContent(): string {
     '4. Call `task_update` (`in_progress` before coding, `done` after verification) to record Git diff summaries.',
     '5. Call `request_milestone_approval` ONLY for major plans, architecture changes, or phase sign-off.',
     '',
+    '## CLI Fallback (If MCP Not Connected)',
+    '- If MCP tools are unavailable in this session, run `npx nexus-board call <tool> \'<json>\'` (or `--stdin` for multiline Mermaid).',
+    '',
   ].join('\n');
 }
 
@@ -233,6 +236,9 @@ export function buildCursorRuleContent(): string {
     '4. Call `task_update` (`in_progress` / `done`) so Dashboard tracks Git diffs and live node status.',
     '5. Call `request_milestone_approval` ONLY for major plans, architecture reviews, or phase sign-off.',
     '',
+    '## CLI Fallback (If MCP Not Connected)',
+    '- If MCP tools are unavailable in this session, run `npx nexus-board call <tool> \'<json>\'` (or `--stdin` for multiline Mermaid).',
+    '',
   ].join('\n');
 }
 
@@ -256,6 +262,9 @@ export function buildAntigravitySkillContent(): string {
     '3. Call `roadmap_upsert` linking tasks via `archNodeId`.',
     '4. Call `task_update` (`in_progress` / `done`) to record scoped Git diffs and heartbeat.',
     '5. Call `request_milestone_approval` ONLY for major plans, architecture reviews, or phase sign-off.',
+    '',
+    '## CLI Fallback (If MCP Not Connected)',
+    '- If MCP tools are unavailable in this session, run `npx nexus-board call <tool> \'<json>\'` (or `--stdin` for multiline Mermaid).',
     '',
   ].join('\n');
 }

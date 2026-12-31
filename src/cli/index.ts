@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MCP_SERVER_VERSION } from '../mcp/server.js';
 import {
+  executeCallCommand,
   executeCleanCommand,
   executeInitCommand,
   executeMcpCommand,
@@ -69,6 +70,28 @@ export function createCliProgram(): Command {
     .action(async (opts: { dir?: string }) => {
       await executeMcpCommand({ dir: opts.dir });
     });
+
+  program
+    .command('call <tool> [json]')
+    .description(
+      'Invoke a Nexus Board tool directly via CLI (zero-restart fallback when MCP is not loaded)',
+    )
+    .option('--stdin', 'Read JSON object payload from stdin (recommended for multiline Mermaid)', false)
+    .option('--dir <path>', 'Target repository directory (defaults to cwd)')
+    .action(
+      async (
+        tool: string,
+        json: string | undefined,
+        opts: { stdin?: boolean; dir?: string },
+      ) => {
+        await executeCallCommand({
+          tool,
+          jsonArg: json,
+          stdin: opts.stdin,
+          dir: opts.dir,
+        });
+      },
+    );
 
   program
     .command('serve')

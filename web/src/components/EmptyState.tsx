@@ -5,10 +5,10 @@ import '../styles/lucian-elements.css';
 import { LucianCopyButton } from './lucian/LucianCopyButton.js';
 
 const SCAN_REPO_PROMPT =
-  'Scan this codebase and initialize Nexus Board: 1) Call `architecture_update` with a concise high-level Mermaid flowchart (max 10-12 nodes with clean IDs like WebUI, API, DB). 2) Call `roadmap_upsert` with upcoming phases/tasks linked via `archNodeId` to those diagram nodes.';
+  'Scan this codebase and initialize Nexus Board: 1) Call `architecture_update` with a concise high-level Mermaid flowchart (max 10-12 nodes with clean IDs like WebUI, API, DB). 2) Call `roadmap_upsert` with upcoming phases/tasks linked via `archNodeId` to those diagram nodes. (If MCP tools are not connected in this session, run `npx nexus-board call <tool> --stdin` with JSON via terminal.)';
 
 const IMPORT_PLAN_PROMPT =
-  'Read existing TODO.md / PLAN.md / docs in this repository and call `roadmap_upsert` to populate Nexus Board phases and tasks.';
+  'Read existing TODO.md / PLAN.md / docs in this repository and call `roadmap_upsert` to populate Nexus Board phases and tasks. (If MCP tools are not connected in this session, run `npx nexus-board call roadmap_upsert --stdin` with JSON via terminal.)';
 
 interface EmptyStateProps {
   serverUrl: string;
